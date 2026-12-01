@@ -1529,7 +1529,7 @@ def test_subscription_runner_rejects_unverified_codex_version(monkeypatch) -> No
         ),
     )
 
-    with pytest.raises(RuntimeError, match="requires codex-cli 0.153.4"):
+    with pytest.raises(RuntimeError, match="requires codex-cli 0.172.0"):
         luna._subscription_runner("annotate me", luna.LUNA_SCHEMA)
 
 

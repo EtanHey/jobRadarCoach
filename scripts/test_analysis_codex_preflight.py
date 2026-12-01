@@ -134,7 +134,11 @@ def test_wrapper_refuses_missing_pin_before_backend(tmp_path):
     backend = tmp_path / 'docs.local/tools/local-analysis-tool.py'
     backend.parent.mkdir(parents=True)
     backend.write_text(f'from pathlib import Path\nPath({str(marker)!r}).touch()\n')
-    pinned = tmp_path / '.codex/packages/standalone/releases/0.153.4-aarch64-apple-darwin/bin/codex'
+    import re
+    source = subprocess.run(['git', 'show', 'HEAD:scraper/annotate.py'],
+                            capture_output=True, text=True, check=True).stdout
+    version = re.search(r'SUPPORTED_CODEX_CLI_VERSION = "codex-cli ([0-9.]+)"', source)[1]
+    pinned = tmp_path / ('.codex/packages/standalone/releases/' + version + '-aarch64-apple-darwin/bin/codex')
     plist = tmp_path / 'Library/LaunchAgents/com.jobradarcoach.local-analysis.plist'
     plist.parent.mkdir(parents=True)
     plist.write_bytes(plistlib.dumps({'EnvironmentVariables': {'CODEX': str(pinned)}}))
@@ -144,9 +148,29 @@ def test_wrapper_refuses_missing_pin_before_backend(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path))
     failed = subprocess.run(cmd, env=env, capture_output=True, text=True)
     assert failed.returncode and not marker.exists() and 'CODEX_PIN BLOCKED' in failed.stderr
-    binary(pinned, '0.153.4')
+    binary(pinned, version)
     passed = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    assert passed.returncode == 0 and marker.exists() and 'installed=0.153.4' in passed.stdout
+    assert passed.returncode == 0 and marker.exists() and ('installed=' + version) in passed.stdout
+
+
+def test_preflight_uses_owned_copy_after_source_pruned(tmp_path, monkeypatch):
+    import plistlib
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['preflight', '1234567'])
+    monkeypatch.setattr(preflight.subprocess, 'run', lambda *_a, **_k:
+        subprocess.CompletedProcess([], 0, stdout=b'SUPPORTED_CODEX_CLI_VERSION = "codex-cli 0.172.0"'))
+    state = tmp_path / 'state'
+    binary(preflight.owned_codex_path(state), '0.172.0')
+    plist = tmp_path / 'Library/LaunchAgents/com.jobradarcoach.local-analysis.plist'
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(plistlib.dumps({'EnvironmentVariables': {
+        'CODEX': '/gone/updater/codex', 'JRC_LOCAL_ANALYSIS_STATE_DIR': str(state)}}))
+    preflight.main()
+
+
+def test_source_and_installer_pins_match():
+    from scraper.annotate import SUPPORTED_CODEX_CLI_VERSION
+    assert SUPPORTED_CODEX_CLI_VERSION == 'codex-cli ' + preflight.PINNED_CODEX_VERSION
 
 
 def test_missing_source_pin_has_explicit_diagnostic(monkeypatch):

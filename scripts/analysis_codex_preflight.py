@@ -14,6 +14,11 @@ import time
 
 MAX_VERSION_BYTES = 1024
 VERSION_TIMEOUT = 10
+PINNED_CODEX_VERSION = '0.172.0'
+
+
+def owned_codex_path(state_dir, version=PINNED_CODEX_VERSION):
+    return state_dir / 'codex' / version / 'bin/codex'
 
 
 def _stop_group(process):
@@ -100,8 +105,17 @@ def main():
     if not isinstance(expected, str) or not re.fullmatch(r'codex-cli \d+\.\d+\.\d+', expected):
         raise RuntimeError('source Codex pin is invalid')
     plist = Path.home() / 'Library/LaunchAgents/com.jobradarcoach.local-analysis.plist'
-    binary = Path(plistlib.loads(plist.read_bytes())['EnvironmentVariables']['CODEX'])
-    check_pin(binary, expected, Path.home() / '.codex/packages/standalone')
+    environment = plistlib.loads(plist.read_bytes())['EnvironmentVariables']
+    state = Path(environment.get('JRC_LOCAL_ANALYSIS_STATE_DIR',
+        str(Path.home() / 'Library/Application Support/jobRadarCoach/local-analysis')))
+    standalone = Path.home() / '.codex/packages/standalone'
+    binary = owned_codex_path(state, expected.removeprefix('codex-cli '))
+    if not binary.parent.parent.exists():
+        # First install/upgrade: inspect the copy source without mutating service state.
+        binary = standalone / 'releases' / (expected.removeprefix('codex-cli ') +
+            '-aarch64-apple-darwin') / 'bin/codex'
+        print('CODEX_PIN owned copy absent; checking reviewed copy source', flush=True)
+    check_pin(binary, expected, standalone)
 
 
 if __name__ == '__main__':

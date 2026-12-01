@@ -43,7 +43,7 @@ def test_version_probe_environment_and_output_bound(tmp_path, monkeypatch):
     sentinel = 'PRIVATE_VERSION_PROBE'
     monkeypatch.setenv(sentinel, 'secret')
     record = tmp_path / 'environment.json'
-    path = executable(tmp_path, f'import os,json\nfrom pathlib import Path\nPath({str(record)!r}).write_text(json.dumps(dict(os.environ)))\nprint("codex-cli 0.153.4")\n')
+    path = executable(tmp_path, f'import os,json\nfrom pathlib import Path\nPath({str(record)!r}).write_text(json.dumps(dict(os.environ)))\nprint("codex-cli 0.172.0")\n')
     verify_codex_version(path, cwd=tmp_path, env={'HOME': str(tmp_path)}, timeout=1)
     assert sentinel not in json.loads(record.read_text())
     path = executable(tmp_path, 'import sys,time\nsys.stdout.write("x"*10000);sys.stdout.flush();time.sleep(60)\n')

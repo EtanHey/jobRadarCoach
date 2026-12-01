@@ -27,7 +27,7 @@ python3 -m scripts.install_analysis_service \
   --wheel /ABSOLUTE/dist/jobradarcoach_analysis-0.1.0-py3-none-any.whl \
   --venv /ABSOLUTE/VENV \
   --database-url-file /ABSOLUTE/PRIVATE/passwordless-database-url \
-  --codex /ABSOLUTE/codex-0.153.4/bin/codex \
+  --codex "$HOME/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex" \
   --credential-helper-source "$PWD/scripts/local_analysis_credentials.swift" \
   --credential-helper "$HOME/.local/share/jobRadarCoach/bin/jobradarcoach-analysis-credentials" \
   --dashboard-origin https://REPLACE-WITH-PRODUCTION-HOST \
@@ -59,6 +59,59 @@ plutil -lint "$HOME/Library/LaunchAgents/com.jobradarcoach.local-analysis.plist"
 Loading or restarting the LaunchAgent is a release action owned by the root operator. A source merge or wheel build does not activate or replace the running production service.
 
 If `maintenance.json` exists in the state directory, installation and plist preparation must preserve it. Root clears that marker only after the replacement service completes a real verified cycle.
+
+## Service-owned Codex and failure reporting
+
+The reviewed pin is `codex-cli 0.172.0`. The installer verifies the source's version,
+copies its complete release (including companion executables and resources) into
+`<state-dir>/codex/0.172.0/`, verifies that copy, and points `CODEX` at its `bin/codex`.
+In the plist example, `/ABSOLUTE/STATE` means the service's configured state directory.
+This directory belongs to the analysis service. Codex's standalone updater may prune
+its own releases without affecting it. Reinstalling the same pin verifies and reuses
+the existing owned copy, even after the original release disappears. An invalid
+owned copy fails closed; it is never silently replaced. The manifest records its
+version, binary path and SHA-256. Pin upgrades require review and an operator install.
+
+The read-only wrapper preflight checks the owned copy. Before the first install of
+a new pin, it checks the pinned standalone release as the copy source instead; it
+does not trust the old plist's updater-managed `CODEX` path. A missing source and
+owned copy, or a version mismatch, blocks installation. No automatic version fallback
+or download occurs. Golems app rendering retains the direct supervisor plist on
+failure, as before.
+
+Before acquiring credentials or claiming postings, the supervisor checks `CODEX`.
+A missing or non-executable file records `codex_missing` or `codex_not_executable`
+in `status.json` and exits 127. If all Codex provider requests from that cycle are
+`launch_error`, it records `codex_all_launch_error`. The durable `codex_health`
+record retains the episode through idle or inconclusive runs. Only a successful
+provider request proves recovery; an executable file alone does not.
+
+Each failing/healthy transition calls BrainLayer's existing locked
+`brainlayer.job_alerts.report()` API with the fixed key `jobradarcoach-analysis`.
+The independent `com.etanhey.brainlayer-health-relay` reads that alert through its
+existing `job-alerts.json` source and deduplicates the outage episode. Failure stays
+one episode across scheduled runs; recovery clears the key. The bridge uses a
+separate interpreter, defaulting to `$HOME/Gits/brainlayer/.venv/bin/python`, and
+`$HOME/.local/share/brainlayer/job-alerts.json`. Operators can set
+`JRC_LOCAL_ANALYSIS_HEALTH_PYTHON` and `JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH` in the
+plist when their installed BrainLayer interpreter or relay source differs. These
+are paths only. BrainLayer is not a worker-wheel dependency. Bridge output is
+discarded, its call is bounded to ten seconds, and no database credentials are
+passed to it. `codex_health.relay=pending` makes delivery failure visible and retries
+on the next scheduled run. `delivered` means the alert API accepted the state;
+the relay's next poll and inbox receipt prove relay delivery separately.
+
+Root must verify that interpreter can import `brainlayer.job_alerts`, that the alert
+path matches the M4 relay source, and that a real failure/recovery reaches the relay
+at release. Default relay escalation patterns do not include this key: it reaches
+the primary BrainLayer health collab unless root explicitly adds it to escalation.
+Source tests use disposable paths and never write the production alert file.
+
+The private operator tool still rejects all other plist changes. A first upgrade
+from an updater-owned path intentionally changes `CODEX`; root must perform that
+explicit maintenance/install cycle with the installer above, then validate the
+owned path and app-rendered plist. The tool's launcher-only allowance does not
+authorize a pin/path change or restart the service.
 
 ## Native launchd operations
 

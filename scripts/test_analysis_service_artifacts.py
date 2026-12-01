@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import pytest
 
 from scripts import install_analysis_service
@@ -55,7 +56,9 @@ fs.writeFileSync(file, text);
     database_url_file = tmp_path / "passwordless-database-url"
     database_url_file.write_text("postgresql://operator@db.example/jobradar\n")
     database_url_file.chmod(0o600)
-    codex = tmp_path / "codex"
+    codex = tmp_path / ".codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex"
+    codex.parent.mkdir(parents=True)
+    codex.write_text(f'#!{sys.executable}\nprint("codex-cli 0.172.0")\n')
     helper_source = tmp_path / "local_analysis_credentials.swift"
     helper_source.write_text("// reviewed helper\n")
     credential_helper = tmp_path / "jobradarcoach-analysis-credentials"
@@ -145,6 +148,7 @@ fs.writeFileSync(file, text);
         assert "AssociatedBundleIdentifiers" not in job
         assert capsys.readouterr().err.count("WARNING:") == 1
     environment = job["EnvironmentVariables"]
+    assert environment['CODEX'] == str(state_dir / 'codex/0.172.0/bin/codex')
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_TIMEOUT_SECONDS"] == "60"
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_HELPER"] == str(credential_helper)
     assert environment["DATABASE_URL"] == "postgresql://operator@db.example/jobradar"
@@ -157,6 +161,7 @@ fs.writeFileSync(file, text);
     assert "db.example" not in manifest_path.read_text()
     assert manifest["dashboard_origin"] == "https://jobs.example.com"
     assert len(manifest["distribution"]["wheel_sha256"]) == 64
+    assert manifest['codex']['version'] == '0.172.0'
     assert manifest_path.stat().st_mode & 0o777 == 0o600
     assert state_dir.stat().st_mode & 0o777 == 0o700
     assert maintenance.read_text() == '{"reason":"owner approval maintenance"}\n'
