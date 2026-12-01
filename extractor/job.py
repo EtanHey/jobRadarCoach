@@ -93,7 +93,7 @@ def select_postings(
     age_env = None if max_posting_age_days is None else {'ANALYSIS_MAX_POSTING_AGE_DAYS': max_posting_age_days}
     age_days = analysis_max_posting_age_days(age_env)
     requested = list(dict.fromkeys(posting_ids)) or None
-    refresh_gate(connection, posting_ids=requested or (), max_posting_age_days=age_days)
+    refresh_gate(connection, posting_ids=requested or (), max_posting_age_days=age_days, use_posted_at=True)
     lease_filter = (
         "and not exists (select 1 from public.local_analysis_leases l "
         "where l.stage = %s and l.posting_id = p.id and "
@@ -111,8 +111,8 @@ def select_postings(
         "where e.posting_id = p.id) "
         "and (%s::uuid[] is null or p.id = any(%s::uuid[])) "
         + SELECTION_GUARD
-        + "and (%s = 0 or p.first_seen_at >= now()-make_interval(days=>%s)) "
-        + lease_filter + "order by p.first_seen_at desc, p.id limit %s",
+        + "and (%s = 0 or coalesce(p.posted_at, p.first_seen_at) >= now()-make_interval(days=>%s)) "
+        + lease_filter + "order by coalesce(p.posted_at, p.first_seen_at) desc, p.id limit %s",
         (MIN_RAW_JD_CHARS, MAX_RAW_JD_BYTES, requested, requested, VERSION, age_days, age_days)
         + ((claimable_stage,) if claimable_stage else ()) + (limit,),
     ).fetchall()

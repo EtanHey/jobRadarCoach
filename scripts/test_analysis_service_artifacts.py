@@ -100,6 +100,8 @@ fs.writeFileSync(file, text);
     plist_template = tmp_path / 'service-template.plist'
     template = plistlib.loads((REPO_ROOT / 'docs/com.jobradarcoach.local-analysis.plist.example').read_bytes())
     template['EnvironmentVariables']['ANALYSIS_MAX_POSTING_AGE_DAYS'] = '7'
+    template['EnvironmentVariables']['JRC_LOCAL_ANALYSIS_HEALTH_PYTHON'] = str(tmp_path / 'health-python')
+    template['EnvironmentVariables']['JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH'] = str(tmp_path / 'health-alerts.json')
     plist_template.write_bytes(plistlib.dumps(template))
     arguments = [
         "--wheel", str(wheel),
@@ -152,6 +154,8 @@ fs.writeFileSync(file, text);
     environment = job["EnvironmentVariables"]
     assert environment['CODEX'] == str(state_dir / 'codex/0.172.0/bin/codex')
     assert environment['ANALYSIS_MAX_POSTING_AGE_DAYS'] == '7'
+    assert environment['JRC_LOCAL_ANALYSIS_HEALTH_PYTHON'] == str(tmp_path / 'health-python')
+    assert environment['JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH'] == str(tmp_path / 'health-alerts.json')
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_TIMEOUT_SECONDS"] == "60"
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_HELPER"] == str(credential_helper)
     assert environment["DATABASE_URL"] == "postgresql://operator@db.example/jobradar"

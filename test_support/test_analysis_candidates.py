@@ -69,10 +69,10 @@ def test_closed_is_skipped_before_limit_and_unknown_remains_eligible(connection,
     assert selected(1)[0] in active
 
 
-def candidates(connection, stage, **options):
+def candidates(connection, stage, *, limit, **options):
     if stage == 'score':
-        return list_scoring_candidates(connection, **options)
-    return [row['id'] for row in select_postings(connection, **options)]
+        return list_scoring_candidates(connection, limit=limit, **options)
+    return [row['id'] for row in select_postings(connection, limit=limit, **options)]
 
 
 def age(connection, posting_id, days, *, posted_days=None):
@@ -126,7 +126,7 @@ def test_age_uses_the_stage_ordering_timestamp(connection, monkeypatch, stage):
     age(connection, old_seen_new_post, 20, posted_days=1)
     age(connection, new_seen_old_post, 1, posted_days=20)
     age(connection, fallback, 2)
-    expected = [new_seen_old_post, fallback] if stage == 'extract' else [old_seen_new_post, fallback]
+    expected = [old_seen_new_post, fallback]
     assert candidates(connection, stage, limit=10) == expected
 
 

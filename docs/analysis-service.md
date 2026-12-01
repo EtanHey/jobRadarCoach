@@ -88,7 +88,7 @@ provider request proves recovery; an executable file alone does not.
 
 Each failing/healthy transition calls BrainLayer's existing locked
 `brainlayer.job_alerts.report()` API with the fixed key `jobradarcoach-analysis`.
-The independent `com.etanhey.brainlayer-health-relay` reads that alert through its
+BrainLayer's health relay reads that alert through its
 existing `job-alerts.json` source and deduplicates the outage episode. Failure stays
 one episode across scheduled runs; recovery clears the key. The bridge uses a
 separate interpreter, defaulting to `$HOME/Gits/brainlayer/.venv/bin/python`, and
@@ -102,7 +102,7 @@ on the next scheduled run. `delivered` means the alert API accepted the state;
 the relay's next poll and inbox receipt prove relay delivery separately.
 
 Root must verify that interpreter can import `brainlayer.job_alerts`, that the alert
-path matches the M4 relay source, and that a real failure/recovery reaches the relay
+path matches the host's relay source, and that a real failure/recovery reaches the relay
 at release. Default relay escalation patterns do not include this key: it reaches
 the primary BrainLayer health collab unless root explicitly adds it to escalation.
 Source tests use disposable paths and never write the production alert file.
@@ -121,9 +121,11 @@ dismiss, archive, or add an age flag to a posting. SQL applies it before selecti
 limits or claims, so an older row is not leased or deferred again. The relevance
 refresh for analysis uses the same window and leaves older rows untouched.
 
-Extraction measures age from `first_seen_at` and now selects newest first within
-the window. Scoring measures age from `posted_at`, falling back to `first_seen_at`
-when the posting date is missing. It preserves the existing priority for unscored
+Both stages measure age from `posted_at`, falling back to `first_seen_at` when the
+posting date is missing. Scraping records `posted_at` before analysis; extraction
+does not discover or update it. A posting scraped today but posted 20 days ago is
+therefore skipped by both stages, without spending an extraction call. Extraction
+selects newest first within the window. Scoring preserves the existing priority for unscored
 postings over stale-score refreshes, with newest first within each priority group.
 The boundary is inclusive: a posting exactly 14 days old is still eligible.
 
