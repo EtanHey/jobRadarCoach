@@ -27,7 +27,7 @@ python3 -m scripts.install_analysis_service \
   --wheel /ABSOLUTE/dist/jobradarcoach_analysis-0.1.0-py3-none-any.whl \
   --venv /ABSOLUTE/VENV \
   --database-url-file /ABSOLUTE/PRIVATE/passwordless-database-url \
-  --codex /ABSOLUTE/codex-0.153.4/bin/codex \
+  --codex "$HOME/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex" \
   --credential-helper-source "$PWD/scripts/local_analysis_credentials.swift" \
   --credential-helper "$HOME/.local/share/jobRadarCoach/bin/jobradarcoach-analysis-credentials" \
   --dashboard-origin https://REPLACE-WITH-PRODUCTION-HOST \
@@ -59,6 +59,93 @@ plutil -lint "$HOME/Library/LaunchAgents/com.jobradarcoach.local-analysis.plist"
 Loading or restarting the LaunchAgent is a release action owned by the root operator. A source merge or wheel build does not activate or replace the running production service.
 
 If `maintenance.json` exists in the state directory, installation and plist preparation must preserve it. Root clears that marker only after the replacement service completes a real verified cycle.
+
+## Service-owned Codex and failure reporting
+
+The reviewed pin is `codex-cli 0.172.0`. The installer verifies the source's version,
+copies its complete release (including companion executables and resources) into
+`<state-dir>/codex/0.172.0/`, verifies that copy, and points `CODEX` at its `bin/codex`.
+In the plist example, `/ABSOLUTE/STATE` means the service's configured state directory.
+This directory belongs to the analysis service. Codex's standalone updater may prune
+its own releases without affecting it. Reinstalling the same pin verifies and reuses
+the existing owned copy, even after the original release disappears. An invalid
+owned copy fails closed; it is never silently replaced. The manifest records its
+version, binary path and SHA-256. Pin upgrades require review and an operator install.
+
+The read-only wrapper preflight checks the owned copy. Before the first install of
+a new pin, it checks the pinned standalone release as the copy source instead; it
+does not trust the old plist's updater-managed `CODEX` path. A missing source and
+owned copy, or a version mismatch, blocks installation. No automatic version fallback
+or download occurs. Golems app rendering retains the direct supervisor plist on
+failure, as before.
+
+Before acquiring credentials or claiming postings, the supervisor checks `CODEX`.
+A missing or non-executable file records `codex_missing` or `codex_not_executable`
+in `status.json` and exits 127. If all Codex provider requests from that cycle are
+`launch_error`, it records `codex_all_launch_error`. The durable `codex_health`
+record retains the episode through idle or inconclusive runs. Only a successful
+provider request proves recovery; an executable file alone does not.
+
+Each failing/healthy transition calls BrainLayer's existing locked
+`brainlayer.job_alerts.report()` API with the fixed key `jobradarcoach-analysis`.
+BrainLayer's health relay reads that alert through its
+existing `job-alerts.json` source and deduplicates the outage episode. Failure stays
+one episode across scheduled runs; recovery clears the key. The bridge uses a
+separate interpreter, defaulting to `$HOME/Gits/brainlayer/.venv/bin/python`, and
+`$HOME/.local/share/brainlayer/job-alerts.json`. Operators can set
+`JRC_LOCAL_ANALYSIS_HEALTH_PYTHON` and `JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH` in the
+plist when their installed BrainLayer interpreter or relay source differs. These
+are paths only. BrainLayer is not a worker-wheel dependency. Bridge output is
+discarded, its call is bounded to ten seconds, and no database credentials are
+passed to it. `codex_health.relay=pending` makes delivery failure visible and retries
+on the next scheduled run. `delivered` means the alert API accepted the state;
+the relay's next poll and inbox receipt prove relay delivery separately.
+
+Root must verify that interpreter can import `brainlayer.job_alerts`, that the alert
+path matches the host's relay source, and that a real failure/recovery reaches the relay
+at release. Default relay escalation patterns do not include this key: it reaches
+the primary BrainLayer health collab unless root explicitly adds it to escalation.
+Source tests use disposable paths and never write the production alert file.
+
+The private operator tool still rejects all other plist changes. A first upgrade
+from an updater-owned path intentionally changes `CODEX`; root must perform that
+explicit maintenance/install cycle with the installer above, then validate the
+owned path and app-rendered plist. The tool's launcher-only allowance does not
+authorize a pin/path change or restart the service.
+
+## Choose how old a posting may be
+
+Analysis considers the newest eligible postings within **14 days** by default.
+Older postings stay in the database, unanalysed. The cutoff does not delete,
+dismiss, archive, or add an age flag to a posting. SQL applies it before selection
+limits or claims, so an older row is not leased or deferred again. The relevance
+refresh for analysis uses the same window and leaves older rows untouched.
+
+Both stages measure age from `posted_at`, falling back to `first_seen_at` when the
+posting date is missing. Scraping records `posted_at` before analysis; extraction
+does not discover or update it. A posting scraped today but posted 20 days ago is
+therefore skipped by both stages, without spending an extraction call. Extraction
+selects newest first within the window. Scoring preserves the existing priority for unscored
+postings over stale-score refreshes, with newest first within each priority group.
+The boundary is inclusive: a posting exactly 14 days old is still eligible.
+
+To change the window, have the root operator set the **string** key
+`ANALYSIS_MAX_POSTING_AGE_DAYS` under `EnvironmentVariables` in the analysis
+LaunchAgent plist. For example, this value selects the last seven days:
+
+```xml
+<key>ANALYSIS_MAX_POSTING_AGE_DAYS</key><string>7</string>
+```
+
+The operator reloads the same production label using the maintenance/release
+procedure above; editing the file alone does not change a loaded job. The installer
+preserves this key from its supplied plist template, so use the current reviewed
+plist as the upgrade template to retain an owner override. Removing the key restores
+14 days. Setting it to `0` explicitly disables the age cutoff. Allowed values are
+whole numbers from `0` through `3650`; blank, negative, fractional, and out-of-range
+values fail before a posting is selected or claimed. Standalone jobs can use the
+same environment variable. This setting is read alongside stage settings and is
+not a database profile field; no database migration or data change is required.
 
 ## Native launchd operations
 

@@ -12,7 +12,7 @@
     <key>JRC_LOCAL_ANALYSIS_CREDENTIAL_HELPER</key><string>/Users/OWNER/.local/share/jobRadarCoach/bin/jobradarcoach-analysis-credentials</string>
     <key>JRC_LOCAL_ANALYSIS_CREDENTIAL_TIMEOUT_SECONDS</key><string>60</string>
     <key>JRC_LOCAL_ANALYSIS_RUN_TIMEOUT_SECONDS</key><string>1620</string>
-    <key>CODEX</key><string>/ABSOLUTE/codex-0.153.4/bin/codex</string>
+    <key>CODEX</key><string>/ABSOLUTE/STATE/codex/0.172.0/bin/codex</string>
   </dict>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><true/>

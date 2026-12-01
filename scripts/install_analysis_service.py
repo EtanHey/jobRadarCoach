@@ -11,12 +11,18 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from urllib.parse import parse_qsl, urlsplit
 import venv
 from xml.parsers.expat import ExpatError
+
+try:
+    from .analysis_codex_preflight import PINNED_CODEX_VERSION, check_pin, owned_codex_path
+except ImportError:  # Direct invocation by the private operator tool.
+    from analysis_codex_preflight import PINNED_CODEX_VERSION, check_pin, owned_codex_path
 
 
 LABEL = "com.jobradarcoach.local-analysis"
@@ -36,13 +42,6 @@ def _existing_file(value: str) -> Path:
     if not path.is_file():
         raise argparse.ArgumentTypeError("must name an existing file")
     return path.resolve()
-
-
-def _executable(value: str) -> Path:
-    path = _existing_file(value)
-    if not os.access(path, os.X_OK):
-        raise argparse.ArgumentTypeError("must name an executable file")
-    return path
 
 
 def _stable_credential_helper(value: str) -> Path:
@@ -126,6 +125,32 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _owned_codex(source: Path, state_dir: Path) -> Path:
+    """Publish a verified complete release once, outside updater-managed releases."""
+    binary = owned_codex_path(state_dir)
+    expected = 'codex-cli ' + PINNED_CODEX_VERSION
+    inventory = Path.home() / '.codex/packages/standalone'
+    if binary.resolve() != binary:
+        raise RuntimeError('owned Codex must not use symlinks')
+    if binary.parent.parent.exists():
+        check_pin(binary, expected, inventory)
+        return binary
+    check_pin(source, expected, inventory)
+    if source.name != 'codex' or source.parent.name != 'bin':
+        raise RuntimeError('Codex source must name a reviewed release bin/codex')
+    release = source.parent.parent
+    if binary.is_relative_to(release):
+        raise RuntimeError('owned Codex must be outside the source release')
+    binary.parents[2].mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix='.codex-stage-', dir=binary.parents[2]) as scratch:
+        staged = Path(scratch) / 'release'
+        # Dereference internal release links: no dependency on the updater remains.
+        shutil.copytree(release, staged, symlinks=False)
+        check_pin(staged / 'bin/codex', expected, inventory)
+        staged.rename(binary.parent.parent)
+    return binary
+
+
 def _job_app_program(raw: bytes, home: Path) -> bytes:
     """Optionally name this job through Golems; keep the exact render on failure."""
     helper = Path(os.environ.get("GOLEMS_ROOT", str(home / "Gits/golems"))) / "launchd/job-app-program.mjs"
@@ -199,6 +224,9 @@ def install(args: argparse.Namespace) -> None:
     job["Label"] = LABEL
     job["ProgramArguments"] = [str(supervisor)]
     job.pop("WorkingDirectory", None)
+    preserved = {key: value for key, value in job.get('EnvironmentVariables', {}).items()
+                 if key in ('ANALYSIS_MAX_POSTING_AGE_DAYS', 'JRC_LOCAL_ANALYSIS_HEALTH_PYTHON',
+                            'JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH')}
     job["EnvironmentVariables"] = {
         "DATABASE_URL": database_url,
         "JRC_LOCAL_ANALYSIS_STATE_DIR": str(args.state_dir),
@@ -208,9 +236,12 @@ def install(args: argparse.Namespace) -> None:
         "JRC_LOCAL_ANALYSIS_RUN_TIMEOUT_SECONDS": "1620",
         "CODEX": str(args.codex),
     }
+    for key, value in preserved.items():
+        if not isinstance(value, str):
+            raise ValueError(f'{key} must be a plist string')
+        job['EnvironmentVariables'][key] = value
     job["StandardOutPath"] = str(logs_dir / "launchd.stdout.log")
     job["StandardErrorPath"] = str(logs_dir / "launchd.stderr.log")
-    plist_content = plistlib.dumps(job, sort_keys=False)
 
     manifest = json.loads(args.manifest_template.read_text(encoding="utf-8"))
     if (
@@ -240,7 +271,12 @@ def install(args: argparse.Namespace) -> None:
         }
     )
     manifest["credential_helper"] = helper
-    manifest_content = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    codex = _owned_codex(args.codex, args.state_dir)
+    job['EnvironmentVariables']['CODEX'] = str(codex)
+    plist_content = plistlib.dumps(job, sort_keys=False)
+    manifest['codex'] = {'version': PINNED_CODEX_VERSION, 'binary_path': str(codex),
+                         'binary_sha256': _sha256(codex), 'update_policy': 'reviewed-copy-only'}
+    manifest_content = (json.dumps(manifest, indent=2, sort_keys=True) + '\n').encode()
 
     args.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     args.state_dir.chmod(0o700)
@@ -273,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wheel", required=True, type=_existing_file)
     parser.add_argument("--venv", required=True, type=_absolute)
     parser.add_argument("--database-url-file", required=True, type=_existing_file)
-    parser.add_argument("--codex", required=True, type=_executable)
+    parser.add_argument("--codex", required=True, type=_absolute)
     parser.add_argument("--credential-helper-source", required=True, type=_existing_file)
     parser.add_argument(
         "--credential-helper", required=True, type=_stable_credential_helper

@@ -27,6 +27,17 @@ PROFILE_FIELDS = ('runtime.brain',) + tuple(
 )
 
 
+def analysis_max_posting_age_days(env: Mapping[str, object] | None = None) -> int:
+    """Shared selection policy, read alongside the stage transport settings."""
+    source = os.environ if env is None else env
+    value = source.get('ANALYSIS_MAX_POSTING_AGE_DAYS', 14)
+    if isinstance(value, str) and len(value.strip()) <= 4 and value.strip().isascii() and value.strip().isdecimal():
+        value = int(value.strip())
+    if type(value) is not int or not 0 <= value <= 3650:
+        raise BrainConfigurationError('ANALYSIS_MAX_POSTING_AGE_DAYS must be an integer between 0 and 3650')
+    return value
+
+
 def load_stage_profile(connection) -> dict[str, object]:
     # Separate reads retain compatibility with the existing single-row profile API.
     profile = {}

@@ -12,6 +12,7 @@ from typing import Literal, Protocol
 
 from classifier import core, projection
 from scraper.relevance import refresh_gate, SELECTION_GUARD, VERSION
+from scraper.stage_config import analysis_max_posting_age_days
 
 SCORER_VERSION = "1.4"
 PersistOutcome = Literal["stored", "unchanged", "stale", "failed"]
@@ -279,6 +280,7 @@ def score_and_persist(
 def list_scoring_candidates(
     connection: Connection, *, limit: int, posting_ids: Sequence[str] = (),
     claimable_stage: str | None = None,
+    max_posting_age_days: int | None = None,
 ) -> list[str]:
     """Select substantive raw JDs without scores, or open rows after a profile change."""
 
@@ -290,10 +292,12 @@ def list_scoring_candidates(
         ).fetchall()
     }
     profile_sha256 = _sha256(projection.profile_contract(profile))
+    age_env = None if max_posting_age_days is None else {'ANALYSIS_MAX_POSTING_AGE_DAYS': max_posting_age_days}
+    age_days = analysis_max_posting_age_days(age_env)
     requested = list(dict.fromkeys(posting_ids))
     if claimable_stage not in (None, "score"):
         raise ValueError("claimable stage must be score")
-    refresh_gate(connection, posting_ids=requested)
+    refresh_gate(connection, posting_ids=requested, max_posting_age_days=age_days, use_posted_at=True)
     lease_filter = (
         "and not exists (select 1 from public.local_analysis_leases l "
         "where l.stage = %s and l.posting_id = p.id and "
@@ -311,10 +315,12 @@ def list_scoring_candidates(
         "or (st.status in ('new','seen') and s.profile_sha256 is distinct from %s) "
         "or p.relevance_gate->>'score_requested'='true') "
         "and (%s::uuid[] is null or p.id = any(%s::uuid[])) "
-        + SELECTION_GUARD + lease_filter
+        + SELECTION_GUARD
+        + "and (%s = 0 or coalesce(p.posted_at, p.first_seen_at) >= now()-make_interval(days=>%s)) "
+        + lease_filter
         + "order by (s.posting_id is null) desc, "
         "coalesce(p.posted_at, p.first_seen_at) desc, p.id limit %s",
-        (projection.MIN_JD_CHARS, profile_sha256, requested or None, requested or None, VERSION)
+        (projection.MIN_JD_CHARS, profile_sha256, requested or None, requested or None, VERSION, age_days, age_days)
         + ((claimable_stage,) if claimable_stage else ()) + (limit,),
     ).fetchall()
     return [str(row[0]) for row in rows]

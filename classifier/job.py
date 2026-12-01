@@ -12,7 +12,7 @@ from uuid import UUID
 from classifier.core import diagnostic_scope
 from classifier.persistence import list_scoring_candidates, score_and_persist
 from scraper.brain import provider_diagnostic_scope, run_brain
-from scraper.stage_config import load_stage_profile, stage_settings
+from scraper.stage_config import analysis_max_posting_age_days, load_stage_profile, stage_settings
 from scraper.brain_contract import UnsupportedBrainError, resolve_brain
 
 
@@ -61,9 +61,11 @@ def _selection(
     limit: int,
     posting_ids: Sequence[str],
     candidate_lister: Callable[..., list[str]],
+    max_posting_age_days: int,
 ) -> list[str]:
     return candidate_lister(
-        connection, limit=limit, posting_ids=list(dict.fromkeys(posting_ids))
+        connection, limit=limit, posting_ids=list(dict.fromkeys(posting_ids)),
+        max_posting_age_days=max_posting_age_days,
     )
 
 
@@ -117,6 +119,7 @@ def run_batch(
         limit=limit,
         posting_ids=posting_ids,
         candidate_lister=candidate_lister,
+        max_posting_age_days=analysis_max_posting_age_days(env),
     )
     assignment = _assignment_fields(posting_ids, candidates, limit)
     _log(selected=len(candidates), provider=provider)

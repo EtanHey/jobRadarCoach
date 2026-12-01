@@ -342,7 +342,7 @@ def test_selection_prioritizes_unscored_before_newer_stale_refresh(connection) -
     stale = seed(connection, status="seen")
     assert persistence.score_and_persist(connection, stale, brain_runner=runner) == "stored"
     connection.execute(
-        "update public.postings set posted_at='2030-01-01' where id=%s", (stale,)
+        "update public.postings set posted_at=now()-interval '1 hour' where id=%s", (stale,)
     )
     unscored = seed(connection, status="new")
     connection.execute(
@@ -350,7 +350,7 @@ def test_selection_prioritizes_unscored_before_newer_stale_refresh(connection) -
         "where field = 'candidate.positioning'"
     )
     connection.execute(
-        "update public.postings set posted_at=null, first_seen_at='2026-01-01' where id=%s",
+        "update public.postings set posted_at=null, first_seen_at=now()-interval '2 days' where id=%s",
         (unscored,),
     )
 
@@ -361,11 +361,11 @@ def test_unscored_null_posted_dates_order_by_first_seen(connection) -> None:
     older = seed(connection, status="new")
     newer = seed(connection, status="new")
     connection.execute(
-        "update public.postings set posted_at=null, first_seen_at='2026-01-01' where id=%s",
+        "update public.postings set posted_at=null, first_seen_at=now()-interval '2 days' where id=%s",
         (older,),
     )
     connection.execute(
-        "update public.postings set posted_at=null, first_seen_at='2026-02-01' where id=%s",
+        "update public.postings set posted_at=null, first_seen_at=now()-interval '1 day' where id=%s",
         (newer,),
     )
 

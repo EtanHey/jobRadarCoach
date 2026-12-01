@@ -8,6 +8,22 @@ from classifier.test_job import Connection as ScoreConnection
 from extractor.test_job import Connection as ExtractConnection
 
 
+def test_analysis_age_setting_default_override_and_zero():
+    from scraper.stage_config import analysis_max_posting_age_days
+    assert analysis_max_posting_age_days({}) == 14
+    assert analysis_max_posting_age_days({'ANALYSIS_MAX_POSTING_AGE_DAYS': '30'}) == 30
+    assert analysis_max_posting_age_days({'ANALYSIS_MAX_POSTING_AGE_DAYS': '7'}) == 7
+    assert analysis_max_posting_age_days({'ANALYSIS_MAX_POSTING_AGE_DAYS': '0'}) == 0
+
+
+@pytest.mark.parametrize('value', ['', 'nan', '-1', '1.5', True, None, 3651])
+def test_analysis_age_setting_refuses_invalid_explicit_value(value):
+    from scraper.stage_config import analysis_max_posting_age_days
+    from scraper.brain_contract import BrainConfigurationError
+    with pytest.raises(BrainConfigurationError, match='ANALYSIS_MAX_POSTING_AGE_DAYS'):
+        analysis_max_posting_age_days({'ANALYSIS_MAX_POSTING_AGE_DAYS': value})
+
+
 @pytest.mark.parametrize('stage,model', [('extractor', 'gpt-5.6-luna'), ('scorer', 'gpt-5.6-terra')])
 def test_defaults(stage, model):
     from scraper.stage_config import stage_settings

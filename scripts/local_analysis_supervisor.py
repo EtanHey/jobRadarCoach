@@ -25,6 +25,66 @@ MAX_CREDENTIAL_TIMEOUT_SECONDS = 300.0
 MAX_ANALYSIS_TIMEOUT_SECONDS = 10_800.0
 
 
+def _codex_failure() -> str | None:
+    value = os.environ.get('CODEX', '')
+    binary = Path(value)
+    if not value or not binary.is_absolute() or not binary.is_file():
+        return 'codex_missing'
+    if not os.access(binary, os.X_OK):
+        return 'codex_not_executable'
+    return None
+
+
+def _provider_health(path: Path, offset: int) -> tuple[bool, bool]:
+    """Inspect only this child's output, never yesterday's failure or success."""
+    categories = []
+    if path.exists():
+        with path.open('rb') as source:
+            source.seek(offset)
+            for line in source:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(event, dict) and event.get('event') == 'provider_request'
+                        and event.get('provider') == 'codex'):
+                    categories.append(event.get('category'))
+    return bool(categories) and all(c == 'launch_error' for c in categories), 'success' in categories
+
+
+def _report_codex_health(reason: str | None) -> bool:
+    """Use BrainLayer's public locked alert API, without importing it into this venv."""
+    python = os.environ.get('JRC_LOCAL_ANALYSIS_HEALTH_PYTHON',
+        str(Path.home() / 'Gits/brainlayer/.venv/bin/python'))
+    alerts = os.environ.get('JRC_LOCAL_ANALYSIS_HEALTH_ALERT_PATH',
+        str(Path.home() / '.local/share/brainlayer/job-alerts.json'))
+    script = ('from pathlib import Path; import sys; from brainlayer.job_alerts import report; '
+        'report("jobradarcoach-analysis", sys.argv[2] or None, path=Path(sys.argv[1]))')
+    try:
+        result = subprocess.run([python, '-I', '-c', script, alerts, reason or ''],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={k: os.environ[k] for k in ('HOME', 'PATH', 'LANG') if k in os.environ}, timeout=10, check=False)
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _update_codex_health(previous: dict, failure: str | None, recovered: bool) -> dict:
+    state = 'failing' if failure else ('healthy' if recovered else previous.get('state', 'unknown'))
+    health = {**previous, 'state': state}
+    if failure:
+        health['reason'] = failure
+    elif recovered:
+        health.pop('reason', None)
+    if state != 'unknown' and (previous.get('reported_state', 'healthy') != state
+                               or previous.get('relay') == 'pending'):
+        delivered = _report_codex_health(health.get('reason') if state == 'failing' else None)
+        health['relay'] = 'delivered' if delivered else 'pending'
+        if delivered:
+            health['reported_state'] = state
+    return health
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -115,6 +175,7 @@ def run_once(
     timeout_seconds: float,
     credential_boundary: bool = False,
     credential_timeout_seconds: float = DEFAULT_CREDENTIAL_TIMEOUT_SECONDS,
+    monitor_codex: bool = False,
 ) -> int:
     """Run ``command`` once without overlap and persist a sanitized outcome."""
 
@@ -150,6 +211,16 @@ def run_once(
             return 0
 
         started_at = _now()
+        previous_health = {}
+        if monitor_codex and status_path.exists():
+            try:
+                previous_health = json.loads(status_path.read_text()).get('codex_health', {})
+                if not isinstance(previous_health, dict):
+                    previous_health = {}
+            except (OSError, ValueError, AttributeError):
+                pass
+        output_offset = output_path.stat().st_size if output_path.exists() else 0
+        codex_failure = _codex_failure() if monitor_codex else None
         run_id = str(uuid4())
         phase = "credential_acquisition" if credential_boundary else "process"
         status: dict[str, object] = {
@@ -160,6 +231,8 @@ def run_once(
             "phase": phase,
             "run_id": run_id,
         }
+        if monitor_codex:
+            status['codex_health'] = previous_health
         exit_code = 127
         outcome = "launch_error"
         failure: str | None = None
@@ -206,6 +279,8 @@ def run_once(
                         }
                     )
                     try:
+                        if codex_failure:
+                            raise OSError('Codex unavailable')
                         process = subprocess.Popen(
                             command,
                             stdin=subprocess.DEVNULL,
@@ -215,7 +290,7 @@ def run_once(
                             env=child_environment,
                         )
                     except OSError as exception:
-                        failure = type(exception).__name__
+                        failure = codex_failure or type(exception).__name__
                     else:
                         if interrupted_signum is not None:
                             _terminate_process_group(process)
@@ -262,6 +337,16 @@ def run_once(
             ):
                 phase = "analysis"
             finished_at = _now()
+            if monitor_codex:
+                all_launch_error, recovered = _provider_health(output_path, output_offset)
+                if all_launch_error:
+                    failure = 'codex_all_launch_error'
+                    if exit_code == 0:
+                        exit_code, outcome = 1, 'failed'
+                status['codex_health'] = _update_codex_health(
+                    previous_health, failure if failure and failure.startswith('codex_') else None,
+                    recovered,
+                )
             event: dict[str, object] = {
                 "event": "supervisor",
                 "at": finished_at,
@@ -412,6 +497,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=timeout_seconds,
             credential_boundary=True,
             credential_timeout_seconds=credential_timeout_seconds,
+            monitor_codex=True,
         )
     except (OSError, ValueError) as exception:
         print(
