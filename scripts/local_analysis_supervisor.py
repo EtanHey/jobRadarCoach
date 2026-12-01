@@ -44,7 +44,7 @@ def _provider_health(path: Path, offset: int) -> tuple[bool, bool]:
             for line in source:
                 try:
                     event = json.loads(line)
-                except (ValueError, UnicodeDecodeError):
+                except ValueError:
                     continue
                 if (isinstance(event, dict) and event.get('event') == 'provider_request'
                         and event.get('provider') == 'codex'):
@@ -63,7 +63,7 @@ def _report_codex_health(reason: str | None) -> bool:
     try:
         result = subprocess.run([python, '-I', '-c', script, alerts, reason or ''],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={k: os.environ[k] for k in ('HOME', 'PATH', 'LANG') if k in os.environ}, timeout=10)
+            env={k: os.environ[k] for k in ('HOME', 'PATH', 'LANG') if k in os.environ}, timeout=10, check=False)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

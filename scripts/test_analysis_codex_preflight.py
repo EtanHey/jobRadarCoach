@@ -146,10 +146,10 @@ def test_wrapper_refuses_missing_pin_before_backend(tmp_path):
     sha = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
     cmd = ['bash', str(tmp_path / 'scripts/install-local-analysis.sh'), sha, '--repo', str(Path.cwd())]
     env = dict(os.environ, HOME=str(tmp_path))
-    failed = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    failed = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     assert failed.returncode and not marker.exists() and 'CODEX_PIN BLOCKED' in failed.stderr
     binary(pinned, version)
-    passed = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    passed = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     assert passed.returncode == 0 and marker.exists() and ('installed=' + version) in passed.stdout
 
 
