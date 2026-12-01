@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
 import pytest
 
 from scripts import install_analysis_service
@@ -14,9 +16,40 @@ REPO_ROOT = Path(__file__).parents[1]
 LABEL = "com.jobradarcoach.local-analysis"
 
 
+def test_missing_golems_preserves_exact_plist_bytes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOLEMS_ROOT", str(tmp_path / "absent"))
+    raw = plistlib.dumps({"Label": LABEL, "ProgramArguments": ["/original/supervisor"],
+                          "AssociatedBundleIdentifiers": ["existing.owner"]}, sort_keys=False)
+    assert install_analysis_service._job_app_program(raw, tmp_path) == raw
+    assert capsys.readouterr().err.count("WARNING:") == 1
+
+
+@pytest.mark.parametrize("job_app", ["present", "absent", "failure", "invalid", "wrong-type", "truncated-xml"])
 def test_installer_prepares_native_artifacts_without_launchctl(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, capsys, job_app
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    golems = tmp_path / "golems with spaces"
+    monkeypatch.setenv("GOLEMS_ROOT", str(golems))
+    node = shutil.which("node")
+    assert node is not None
+    monkeypatch.setenv("NODE_BIN", node)
+    if job_app != "absent":
+        helper = golems / "launchd/job-app-program.mjs"
+        helper.parent.mkdir(parents=True)
+        helper.write_text(r'''import fs from 'node:fs';
+const [file, flag, owner] = process.argv.slice(2);
+if (flag !== '--owner' || owner !== 'jobRadarCoach') process.exit(9);
+let text = fs.readFileSync(file, 'utf8');
+text = text.replace(/(<key>ProgramArguments<\/key>\s*<array>\s*)<string>[^<]+<\/string>/,
+ '$1<string>/synthetic/Local Analysis.app/Contents/MacOS/JobLauncher</string>');
+text = text.replace('<dict>', '<dict><key>AssociatedBundleIdentifiers</key><array><string>com.jobradarcoach.local-analysis.app</string></array>');
+fs.writeFileSync(file, text);
+''' + ("process.exit(1);" if job_app == "failure" else "")
+            + ("fs.writeFileSync(file, 'not a plist');" if job_app == "invalid" else "")
+            + ("fs.writeFileSync(file, '<plist><dict>');" if job_app == "truncated-xml" else "")
+            + ("fs.writeFileSync(file, text.replace('<string>/synthetic/Local Analysis.app/Contents/MacOS/JobLauncher</string>', '<integer>42</integer>'));" if job_app == "wrong-type" else ""))
+    real_run = subprocess.run
     wheel = tmp_path / "jobradarcoach_analysis-0.1.0-py3-none-any.whl"
     wheel.touch()
     database_url_file = tmp_path / "passwordless-database-url"
@@ -39,6 +72,8 @@ def test_installer_prepares_native_artifacts_without_launchctl(
 
     def run(command: list[object], *, check: bool, **kwargs) -> None:
         assert check is True
+        if command[0] == node:
+            return real_run(command, check=check, **kwargs)
         commands.append((command, kwargs))
         for entry in ("jrc-analysis-supervisor", "jrc-analysis-worker"):
             path = venv_path / "bin" / entry
@@ -101,7 +136,14 @@ def test_installer_prepares_native_artifacts_without_launchctl(
     assert "--force-reinstall" in commands[0][0]
     with (launch_agents / f"{LABEL}.plist").open("rb") as source:
         job = plistlib.load(source)
-    assert job["ProgramArguments"] == [str(venv_path / "bin/jrc-analysis-supervisor")]
+    if job_app == "present":
+        assert job["ProgramArguments"] == ["/synthetic/Local Analysis.app/Contents/MacOS/JobLauncher"]
+        assert job["AssociatedBundleIdentifiers"] == [f"{LABEL}.app"]
+        assert "WARNING:" not in capsys.readouterr().err
+    else:
+        assert job["ProgramArguments"] == [str(venv_path / "bin/jrc-analysis-supervisor")]
+        assert "AssociatedBundleIdentifiers" not in job
+        assert capsys.readouterr().err.count("WARNING:") == 1
     environment = job["EnvironmentVariables"]
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_TIMEOUT_SECONDS"] == "60"
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_HELPER"] == str(credential_helper)

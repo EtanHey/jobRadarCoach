@@ -12,8 +12,11 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import sys
+import tempfile
 from urllib.parse import parse_qsl, urlsplit
 import venv
+from xml.parsers.expat import ExpatError
 
 
 LABEL = "com.jobradarcoach.local-analysis"
@@ -123,6 +126,39 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _job_app_program(raw: bytes, home: Path) -> bytes:
+    """Optionally name this job through Golems; keep the exact render on failure."""
+    helper = Path(os.environ.get("GOLEMS_ROOT", str(home / "Gits/golems"))) / "launchd/job-app-program.mjs"
+    try:
+        if not helper.is_file():
+            raise OSError("Golems helper unavailable")
+        with tempfile.TemporaryDirectory(prefix=".job-app-render-", dir=home) as scratch:
+            candidate = Path(scratch) / "candidate.plist"
+            candidate.touch(mode=0o600)
+            candidate.write_bytes(raw)
+            subprocess.run(
+                [os.environ.get("NODE_BIN", "node"), str(helper), str(candidate), "--owner", "jobRadarCoach"],
+                env={**os.environ, "HOME": str(home)},
+                check=True, capture_output=True, timeout=120,
+            )
+            patched = candidate.read_bytes()
+            original, result = plistlib.loads(raw), plistlib.loads(patched)
+            launcher = result["ProgramArguments"][0]
+            if not isinstance(launcher, str) or not launcher.endswith(".app/Contents/MacOS/JobLauncher"):
+                raise ValueError("Golems did not emit an app launcher")
+            expected = plistlib.loads(raw)
+            expected["ProgramArguments"][0] = launcher
+            expected["AssociatedBundleIdentifiers"] = list(
+                dict.fromkeys([*original.get("AssociatedBundleIdentifiers", []), f"{LABEL}.app"])
+            )
+            if result != expected:
+                raise ValueError("unexpected Golems plist patch")
+            return patched
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ExpatError, subprocess.SubprocessError):
+        print(f"WARNING: {LABEL}: job app unavailable; keeping original plist", file=sys.stderr)
+        return raw
+
+
 def install(args: argparse.Namespace) -> None:
     database_url = _passwordless_database_url(args.database_url_file)
     if not WHEEL_NAME.fullmatch(args.wheel.name):
@@ -227,6 +263,7 @@ def install(args: argparse.Namespace) -> None:
     if not worker.is_file() or not os.access(worker, os.X_OK):
         raise RuntimeError("installed wheel did not provide jrc-analysis-worker")
     subprocess.run([worker, "--help"], stdout=subprocess.DEVNULL, **run_options)
+    plist_content = _job_app_program(plist_content, Path.home())
     _write(plist_path, plist_content, 0o600)
     _write(manifest_path, manifest_content, 0o600)
 
