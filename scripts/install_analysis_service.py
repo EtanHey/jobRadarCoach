@@ -224,6 +224,7 @@ def install(args: argparse.Namespace) -> None:
     job["Label"] = LABEL
     job["ProgramArguments"] = [str(supervisor)]
     job.pop("WorkingDirectory", None)
+    analysis_age = job.get('EnvironmentVariables', {}).get('ANALYSIS_MAX_POSTING_AGE_DAYS')
     job["EnvironmentVariables"] = {
         "DATABASE_URL": database_url,
         "JRC_LOCAL_ANALYSIS_STATE_DIR": str(args.state_dir),
@@ -233,6 +234,10 @@ def install(args: argparse.Namespace) -> None:
         "JRC_LOCAL_ANALYSIS_RUN_TIMEOUT_SECONDS": "1620",
         "CODEX": str(args.codex),
     }
+    if analysis_age is not None:
+        if not isinstance(analysis_age, str):
+            raise ValueError('ANALYSIS_MAX_POSTING_AGE_DAYS must be a plist string')
+        job['EnvironmentVariables']['ANALYSIS_MAX_POSTING_AGE_DAYS'] = analysis_age
     job["StandardOutPath"] = str(logs_dir / "launchd.stdout.log")
     job["StandardErrorPath"] = str(logs_dir / "launchd.stderr.log")
 

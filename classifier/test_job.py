@@ -48,7 +48,7 @@ def test_batch_intersects_eligibility_bounds_calls_and_skips_second_run(capsys) 
     eligible_limits = []
     brain_calls = []
 
-    def candidates(connection, *, limit, posting_ids):
+    def candidates(connection, *, limit, posting_ids, max_posting_age_days):
         eligible_limits.append((limit, posting_ids))
         return [posting_id for posting_id in POSTING_IDS[:2]
                 if posting_id not in connection.scored and posting_id in posting_ids][:limit]

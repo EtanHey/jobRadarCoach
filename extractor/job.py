@@ -21,7 +21,7 @@ from extractor.evidence import ExtractionValidationError
 from extractor.persistence import persist_extraction
 from scraper.brain import provider_diagnostic_scope, run_brain
 from scraper.relevance import refresh_gate, SELECTION_GUARD, VERSION
-from scraper.stage_config import load_stage_profile, stage_settings
+from scraper.stage_config import analysis_max_posting_age_days, load_stage_profile, stage_settings
 from scraper.brain_contract import (
     BrainValidationError,
     UnsupportedBrainError,
@@ -84,13 +84,16 @@ def select_postings(
     limit: int,
     posting_ids: Sequence[str] = (),
     claimable_stage: str | None = None,
+    max_posting_age_days: int | None = None,
 ) -> list[dict[str, object]]:
     """Select bounded substantive JDs that have no extraction receipt."""
 
     if claimable_stage not in (None, "extract"):
         raise ValueError("claimable stage must be extract")
+    age_env = None if max_posting_age_days is None else {'ANALYSIS_MAX_POSTING_AGE_DAYS': max_posting_age_days}
+    age_days = analysis_max_posting_age_days(age_env)
     requested = list(dict.fromkeys(posting_ids)) or None
-    refresh_gate(connection, posting_ids=requested or ())
+    refresh_gate(connection, posting_ids=requested or (), max_posting_age_days=age_days)
     lease_filter = (
         "and not exists (select 1 from public.local_analysis_leases l "
         "where l.stage = %s and l.posting_id = p.id and "
@@ -107,8 +110,10 @@ def select_postings(
         "and not exists (select 1 from public.posting_extractions e "
         "where e.posting_id = p.id) "
         "and (%s::uuid[] is null or p.id = any(%s::uuid[])) "
-        + SELECTION_GUARD + lease_filter + "order by p.first_seen_at, p.id limit %s",
-        (MIN_RAW_JD_CHARS, MAX_RAW_JD_BYTES, requested, requested, VERSION)
+        + SELECTION_GUARD
+        + "and (%s = 0 or p.first_seen_at >= now()-make_interval(days=>%s)) "
+        + lease_filter + "order by p.first_seen_at desc, p.id limit %s",
+        (MIN_RAW_JD_CHARS, MAX_RAW_JD_BYTES, requested, requested, VERSION, age_days, age_days)
         + ((claimable_stage,) if claimable_stage else ()) + (limit,),
     ).fetchall()
     selected = []
@@ -153,7 +158,8 @@ def run_batch(
         _log(selected=0, extracted=0, failed=1, provider=provider,
              failure=UnsupportedBrainError.__name__)
         return 1
-    postings = select_postings(connection, limit=limit, posting_ids=posting_ids)
+    postings = select_postings(connection, limit=limit, posting_ids=posting_ids,
+        max_posting_age_days=analysis_max_posting_age_days(env))
     assignment = _assignment_fields(
         posting_ids, [str(posting["id"]) for posting in postings], limit,
     )

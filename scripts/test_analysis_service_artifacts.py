@@ -97,6 +97,10 @@ fs.writeFileSync(file, text);
         json.dumps({"service_id": LABEL, "launchd": {"label": LABEL},
                     "distribution": {}, "paths": {}})
     )
+    plist_template = tmp_path / 'service-template.plist'
+    template = plistlib.loads((REPO_ROOT / 'docs/com.jobradarcoach.local-analysis.plist.example').read_bytes())
+    template['EnvironmentVariables']['ANALYSIS_MAX_POSTING_AGE_DAYS'] = '7'
+    plist_template.write_bytes(plistlib.dumps(template))
     arguments = [
         "--wheel", str(wheel),
         "--venv", str(venv_path),
@@ -106,9 +110,7 @@ fs.writeFileSync(file, text);
         "--credential-helper", str(credential_helper),
         "--dashboard-origin", "https://jobs.example.com",
         "--source-commit", "a" * 40,
-        "--plist-template", str(
-            REPO_ROOT / "docs/com.jobradarcoach.local-analysis.plist.example"
-        ),
+        "--plist-template", str(plist_template),
         "--manifest-template", str(
             manifest_template
         ),
@@ -149,6 +151,7 @@ fs.writeFileSync(file, text);
         assert capsys.readouterr().err.count("WARNING:") == 1
     environment = job["EnvironmentVariables"]
     assert environment['CODEX'] == str(state_dir / 'codex/0.172.0/bin/codex')
+    assert environment['ANALYSIS_MAX_POSTING_AGE_DAYS'] == '7'
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_TIMEOUT_SECONDS"] == "60"
     assert environment["JRC_LOCAL_ANALYSIS_CREDENTIAL_HELPER"] == str(credential_helper)
     assert environment["DATABASE_URL"] == "postgresql://operator@db.example/jobradar"

@@ -113,6 +113,38 @@ explicit maintenance/install cycle with the installer above, then validate the
 owned path and app-rendered plist. The tool's launcher-only allowance does not
 authorize a pin/path change or restart the service.
 
+## Choose how old a posting may be
+
+Analysis considers the newest eligible postings within **14 days** by default.
+Older postings stay in the database, unanalysed. The cutoff does not delete,
+dismiss, archive, or add an age flag to a posting. SQL applies it before selection
+limits or claims, so an older row is not leased or deferred again. The relevance
+refresh for analysis uses the same window and leaves older rows untouched.
+
+Extraction measures age from `first_seen_at` and now selects newest first within
+the window. Scoring measures age from `posted_at`, falling back to `first_seen_at`
+when the posting date is missing. It preserves the existing priority for unscored
+postings over stale-score refreshes, with newest first within each priority group.
+The boundary is inclusive: a posting exactly 14 days old is still eligible.
+
+To change the window, have the root operator set the **string** key
+`ANALYSIS_MAX_POSTING_AGE_DAYS` under `EnvironmentVariables` in the analysis
+LaunchAgent plist. For example, this value selects the last seven days:
+
+```xml
+<key>ANALYSIS_MAX_POSTING_AGE_DAYS</key><string>7</string>
+```
+
+The operator reloads the same production label using the maintenance/release
+procedure above; editing the file alone does not change a loaded job. The installer
+preserves this key from its supplied plist template, so use the current reviewed
+plist as the upgrade template to retain an owner override. Removing the key restores
+14 days. Setting it to `0` explicitly disables the age cutoff. Allowed values are
+whole numbers from `0` through `3650`; blank, negative, fractional, and out-of-range
+values fail before a posting is selected or claimed. Standalone jobs can use the
+same environment variable. This setting is read alongside stage settings and is
+not a database profile field; no database migration or data change is required.
+
 ## Native launchd operations
 
 Use `launchctl` against the logged-in user's GUI domain. These commands expose native service state without a custom wrapper:

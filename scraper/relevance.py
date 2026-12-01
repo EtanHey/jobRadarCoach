@@ -78,14 +78,16 @@ def gate_rule(title: str, jd: str) -> str | None:
     return None
 
 
-def refresh_gate(connection, *, posting_ids=(), limit: int = 1000, at_write: bool = False) -> None:
+def refresh_gate(connection, *, posting_ids=(), limit: int = 1000, at_write: bool = False,
+                 max_posting_age_days: int = 0, use_posted_at: bool = False) -> None:
     """Classify backlog or a cloud write batch before its transaction commits."""
     if at_write and not posting_ids:
         return  # An empty harvest must never turn into a backlog scan.
     # Only changed decisions take the posting lock. Re-read after acquiring it
     # and recheck status in the UPDATE so a concurrent Pursue still wins.
     with connection.transaction():
-        _refresh_gate_locked(connection, posting_ids=posting_ids, limit=limit, at_write=at_write)
+        _refresh_gate_locked(connection, posting_ids=posting_ids, limit=limit, at_write=at_write,
+                             max_posting_age_days=max_posting_age_days, use_posted_at=use_posted_at)
 
 
 def _classified_gate(row):
@@ -107,13 +109,18 @@ _NOT_PURSUED = (
 )
 
 
-def _refresh_gate_locked(connection, *, posting_ids, limit, at_write):
+def _refresh_gate_locked(connection, *, posting_ids, limit, at_write,
+                         max_posting_age_days=0, use_posted_at=False):
+    age_column = 'coalesce(p.posted_at, p.first_seen_at)' if use_posted_at else 'p.first_seen_at'
+    age_filter = f'and {age_column} >= now()-make_interval(days=>%s) ' if max_posting_age_days else ''
+    age_params = (max_posting_age_days,) if max_posting_age_days else ()
+    order = f'{age_column} desc,p.id' if max_posting_age_days else 'p.first_seen_at,p.id'
     rows = connection.execute(
         _GATE_ROW + "where (%s::boolean or p.relevance_gate->>'version' is distinct from %s) "
         "and not coalesce((p.relevance_gate->>'override')::boolean,false) "
         + _NOT_PURSUED +
-        "and (%s::uuid[] is null or p.id=any(%s::uuid[])) order by p.first_seen_at,p.id limit %s",
-        (at_write, VERSION, list(posting_ids) or None, list(posting_ids) or None, limit),
+        "and (%s::uuid[] is null or p.id=any(%s::uuid[])) " + age_filter + f'order by {order} limit %s',
+        (at_write, VERSION, list(posting_ids) or None, list(posting_ids) or None) + age_params + (limit,),
     ).fetchall()
     for row in rows:
         if _classified_gate(row) == row[4]:
@@ -121,7 +128,7 @@ def _refresh_gate_locked(connection, *, posting_ids, limit, at_write):
         # The unlocked read lets identical at-write decisions avoid both an
         # UPDATE and its row lock. Changed rows retain set_status serialization.
         locked = connection.execute(
-            _GATE_ROW + "where p.id=%s for update of p", (row[0],),
+            _GATE_ROW + 'where p.id=%s ' + age_filter + 'for update of p', (row[0],) + age_params,
         ).fetchone()
         if locked is None or locked[4].get('override'):
             continue
