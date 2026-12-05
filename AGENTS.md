@@ -1,5 +1,7 @@
 # Repository agent instructions
 
+The service is intentionally OFF since 2026-12-05; use `scripts/jrc-power` to change that; do not re-enable it without Etan's ask. While it is OFF, an unloaded or disabled `com.jobradarcoach.local-analysis` is the intended state: do not repair, restart or reinstall it, whatever the section below says.
+
 ## Production analysis service ownership
 
 `com.jobradarcoach.local-analysis` is a persistent production dependency of the hosted Job Radar dashboard. Treat its loaded LaunchAgent, dedicated virtual environment, installed wheel, plist, manifest, state directory, and logs as operator-owned production resources.

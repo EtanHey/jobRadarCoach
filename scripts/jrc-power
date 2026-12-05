@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The complete managed switch list. Overrides are for sandbox testing.
+LABEL=${JRC_POWER_LABEL:-com.jobradarcoach.local-analysis}
+PLIST=${JRC_POWER_PLIST:-$HOME/Library/LaunchAgents/com.jobradarcoach.local-analysis.plist}
+REPO=${JRC_POWER_REPO:-EtanHey/jobRadarCoach}
+WORKFLOW_LIST=${JRC_POWER_WORKFLOWS-ats-discovery-weekly.yml}
+if [[ -z ${WORKFLOW_LIST// /} ]]; then
+    printf 'ERROR: JRC_POWER_WORKFLOWS must name at least one workflow\n' >&2; exit 2
+fi
+read -r -a WORKFLOWS <<< "$WORKFLOW_LIST"
+DOMAIN="gui/$(id -u)"
+FAILED=0
+
+usage() {
+    cat <<'HELP'
+Usage: scripts/jrc-power status | off [--mac-only] | on [--mac-only]
+Disable or restore JobRadarCoach timers without deleting data or configuration.
+  status      Read launchd and GitHub workflow states (also unmanaged timers).
+  off / on    Switch the fixed launchd and discovery-workflow list.
+  --mac-only  Skip GitHub mutations; status always reads GitHub.
+  -h, --help  Show this help.
+Test overrides: JRC_POWER_LABEL, JRC_POWER_PLIST, JRC_POWER_REPO,
+                JRC_POWER_WORKFLOWS (space-separated workflow filenames).
+HELP
+}
+fail() { printf 'ERROR: %s\n' "$*" >&2; FAILED=1; }
+loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+
+ACTION=${1:---help}
+case "$ACTION" in
+    -h|--help) usage; exit 0 ;;
+    status|off|on) shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+MAC_ONLY=0
+if [[ ${1:-} == --mac-only && $ACTION != status ]]; then MAC_ONLY=1; shift; fi
+if (( $# )); then usage >&2; exit 2; fi
+
+if ! command -v launchctl >/dev/null 2>&1; then
+    fail 'launchctl is unavailable (macOS required)'
+elif [[ $ACTION == status ]]; then
+    if DISABLED=$(launchctl print-disabled "$DOMAIN"); then
+        STATE=$(printf '%s\n' "$DISABLED" | awk -v label="\"$LABEL\"" '
+            $1 == label { print $3; exit }')
+        case "$STATE" in
+            true|disabled) STATE=disabled ;;
+            false|enabled) STATE=enabled ;;
+            '') STATE='enabled (default; no disabled override)' ;;
+            *) STATE=unknown; fail 'unrecognized launchd disabled state' ;;
+        esac
+    else
+        STATE=unknown; fail 'cannot read launchd disabled overrides'
+    fi
+    LOAD_STATE='not loaded'; if loaded; then LOAD_STATE=loaded; fi
+    printf 'launchd %s: %s; %s\n' "$LABEL" "$STATE" "$LOAD_STATE"
+elif [[ $ACTION == off ]]; then
+    if loaded; then
+        if ! launchctl bootout "$DOMAIN/$LABEL"; then
+            if loaded; then fail "could not boot out $LABEL"; fi
+        fi
+    fi
+    if ! launchctl disable "$DOMAIN/$LABEL"; then fail "could not disable $LABEL"; fi
+    printf 'launchd %s: off requested\n' "$LABEL"
+else
+    if [[ ! -f $PLIST ]]; then
+        fail "plist missing: $PLIST"
+    elif ! launchctl enable "$DOMAIN/$LABEL"; then
+        fail "could not enable $LABEL"
+    elif ! loaded; then
+        if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
+            if ! loaded; then fail "could not bootstrap $LABEL"; fi
+        fi
+    fi
+    printf 'launchd %s: on requested\n' "$LABEL"
+fi
+
+if [[ $ACTION != status && $MAC_ONLY == 1 ]]; then
+    printf 'GitHub: mutations skipped (--mac-only)\n'
+else
+    GH_READY=1
+    if ! command -v gh >/dev/null 2>&1; then
+        printf 'GitHub: gh is missing\n'; GH_READY=0
+    elif ! gh auth status --hostname github.com >/dev/null 2>&1; then
+        printf 'GitHub: gh is unauthenticated; run gh auth login\n'; GH_READY=0
+    fi
+    if [[ $ACTION == status ]]; then
+        if (( GH_READY )) && ROWS=$(gh workflow list --all --limit 1000 --repo "$REPO" \
+            --json path,state --jq '.[] | [.path, .state] | @tsv'); then
+            for WORKFLOW in "${WORKFLOWS[@]}" ats-liveness.yml cloud-scrape.yml; do
+                STATE=$(printf '%s\n' "$ROWS" | awk -F '\t' -v file="$WORKFLOW" '
+                    $1 == ".github/workflows/" file { print $2; exit }')
+                NOTE='managed by jrc-power'
+                case "$WORKFLOW" in
+                    ats-liveness.yml|cloud-scrape.yml) NOTE='not managed by jrc-power' ;;
+                esac
+                printf 'GitHub %s: %s (%s)\n' "$WORKFLOW" "${STATE:-not found}" "$NOTE"
+                if [[ -z $STATE ]]; then fail "workflow not found: $WORKFLOW"; fi
+            done
+        else
+            fail 'cannot read GitHub workflow states'
+        fi
+    else
+        VERB=disable; if [[ $ACTION == on ]]; then VERB=enable; fi
+        for WORKFLOW in "${WORKFLOWS[@]}"; do
+            # These two workflows stay outside the switch list, even with overrides.
+            case "$WORKFLOW" in
+                ats-liveness.yml|cloud-scrape.yml)
+                    fail "refusing to manage $WORKFLOW"; continue ;;
+            esac
+            if (( ! GH_READY )) || ! gh workflow "$VERB" "$WORKFLOW" --repo "$REPO"; then
+                fail "GitHub $VERB incomplete: $WORKFLOW; run manually:"
+                printf '  gh workflow %q %q --repo %q\n' "$VERB" "$WORKFLOW" "$REPO" >&2
+            fi
+        done
+    fi
+fi
+if [[ $ACTION == status ]]; then
+    printf 'Vercel dashboard: hosting with no timers; not switched\n'
+    printf 'Supabase DB: hosting with no timers; not switched\n'
+fi
+exit "$FAILED"
