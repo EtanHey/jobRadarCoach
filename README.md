@@ -1,5 +1,10 @@
 # Job Radar Coach
 
+**Status: OFF since 5 Dec 2026** — Etan is no longer job hunting.
+Everything that runs on a timer is disabled (not deleted).
+Turn it back on: `scripts/jrc-power on`.
+Check: `scripts/jrc-power status`.
+
 Job Radar Coach is a private job-search dashboard and data pipeline. It collects
 public job postings, keeps application status and profile preferences in one
 place, and scores jobs against an evidence-bounded professional profile.
