@@ -5,7 +5,11 @@ set -euo pipefail
 LABEL=${JRC_POWER_LABEL:-com.jobradarcoach.local-analysis}
 PLIST=${JRC_POWER_PLIST:-$HOME/Library/LaunchAgents/com.jobradarcoach.local-analysis.plist}
 REPO=${JRC_POWER_REPO:-EtanHey/jobRadarCoach}
-read -r -a WORKFLOWS <<< "${JRC_POWER_WORKFLOWS-ats-discovery-weekly.yml}"
+WORKFLOW_LIST=${JRC_POWER_WORKFLOWS-ats-discovery-weekly.yml}
+if [[ -z ${WORKFLOW_LIST// /} ]]; then
+    printf 'ERROR: JRC_POWER_WORKFLOWS must name at least one workflow\n' >&2; exit 2
+fi
+read -r -a WORKFLOWS <<< "$WORKFLOW_LIST"
 DOMAIN="gui/$(id -u)"
 FAILED=0
 
@@ -60,10 +64,10 @@ elif [[ $ACTION == off ]]; then
     if ! launchctl disable "$DOMAIN/$LABEL"; then fail "could not disable $LABEL"; fi
     printf 'launchd %s: off requested\n' "$LABEL"
 else
-    if ! launchctl enable "$DOMAIN/$LABEL"; then
-        fail "could not enable $LABEL"
-    elif [[ ! -f $PLIST ]]; then
+    if [[ ! -f $PLIST ]]; then
         fail "plist missing: $PLIST"
+    elif ! launchctl enable "$DOMAIN/$LABEL"; then
+        fail "could not enable $LABEL"
     elif ! loaded; then
         if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
             if ! loaded; then fail "could not bootstrap $LABEL"; fi
@@ -78,7 +82,7 @@ else
     GH_READY=1
     if ! command -v gh >/dev/null 2>&1; then
         printf 'GitHub: gh is missing\n'; GH_READY=0
-    elif ! gh auth status >/dev/null 2>&1; then
+    elif ! gh auth status --hostname github.com >/dev/null 2>&1; then
         printf 'GitHub: gh is unauthenticated; run gh auth login\n'; GH_READY=0
     fi
     if [[ $ACTION == status ]]; then
