@@ -30,7 +30,7 @@ def test_launchd_status_formats(tmp_path: Path, raw: str, state: str) -> None:
     gh.write_text("#!/bin/bash\nexit 1\n")
     gh.chmod(0o755)
     result = subprocess.run(
-        [str(SCRIPT), "status"], capture_output=True, text=True,
+        [str(SCRIPT), "status"], capture_output=True, text=True, check=False,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
              "JRC_POWER_LABEL": "com.jobradarcoach.power-test"},
     )
